@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HyperOS Block Timer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#4cc9f0">
+
+<style>
+:root{
+ --bg:#f4f6fb; --card:#ffffff; --text:#111;
+ --muted:#6b7280; --accent:#4cc9f0;
+ --accent2:#4361ee; --done:#22c55e;
+}
+[data-theme="dark"]{
+ --bg:#0c0f14; --card:#141821;
+ --text:#e6e6e6; --muted:#8a8f98;
+}
+*{box-sizing:border-box;font-family:system-ui}
+body{margin:0;background:var(--bg);color:var(--text)}
+header{
+ display:flex;justify-content:space-between;
+ padding:16px 20px;font-size:20px;font-weight:600
+}
+.toggle{
+ background:var(--card);border:none;
+ padding:8px 14px;border-radius:12px;cursor:pointer
+}
+.controls{
+ display:flex;gap:8px;padding:0 20px 16px
+}
+.controls input{
+ background:var(--card);border:none;border-radius:12px;
+ padding:12px;font-size:14px;color:var(--text)
+}
+.controls input.time{width:80px;text-align:center}
+.controls input.name{flex:1}
+.controls button{
+ background:linear-gradient(135deg,var(--accent),var(--accent2));
+ border:none;border-radius:12px;padding:12px 20px;
+ font-weight:600;cursor:pointer
+}
+.timer-grid{
+ display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));
+ gap:14px;padding:0 20px 24px
+}
+.timer{
+ background:var(--card);border-radius:16px;
+ padding:14px;position:relative;min-height:120px
+}
+.timer.done{outline:2px solid var(--done)}
+.timer.pinned{outline:2px solid var(--accent)}
+.timer-name{font-size:14px;color:var(--muted)}
+.timer-time{font-size:24px;font-weight:700;margin-top:6px}
+.timer-actions{
+ position:absolute;bottom:10px;right:10px;
+ display:flex;gap:6px
+}
+.timer-actions button{
+ width:30px;height:30px;border:none;
+ border-radius:8px;cursor:pointer
+}
+</style>
+</head>
+
+<body>
+
+<header>
+ ⏱ HyperOS Block Timer
+ <button class="toggle" onclick="toggleTheme()">🌙 / ☀️</button>
+</header>
+
+<div class="controls">
+ <input id="nameInput" class="name" placeholder="Timer name">
+ <input id="hInput" class="time" type="number" placeholder="HH">
+ <input id="mInput" class="time" type="number" placeholder="MM">
+ <input id="sInput" class="time" type="number" placeholder="SS">
+ <button onclick="userInteract(); addTimer()">ADD</button>
+</div>
+
+<div class="timer-grid" id="grid"></div>
+
+<audio id="alarm" loop>
+ <source src="https://cdn.pixabay.com/audio/2022/03/15/audio_52b9f8d5a4.mp3">
+</audio>
+
+<script>
+const $=id=>document.getElementById(id);
+const nameInput=$("nameInput"),hInput=$("hInput"),
+mInput=$("mInput"),sInput=$("sInput"),
+grid=$("grid"),alarm=$("alarm");
+
+let timers=JSON.parse(localStorage.getItem("hyperTimers"))||[];
+let theme=localStorage.getItem("theme")||"light";
+document.body.dataset.theme=theme;
+
+let audioUnlocked=false;
+
+function toggleTheme(){
+ theme=theme==="light"?"dark":"light";
+ document.body.dataset.theme=theme;
+ localStorage.setItem("theme",theme);
+}
+
+function userInteract(){
+ if(audioUnlocked) return;
+ alarm.play().then(()=>{
+  alarm.pause(); alarm.currentTime=0;
+  audioUnlocked=true;
+ }).catch(()=>{});
+}
+
+function addTimer(){
+ stopAlarm();
+ const name=nameInput.value.trim();
+ const h=+hInput.value||0,m=+mInput.value||0,s=+sInput.value||0;
+ const total=(h*3600+m*60+s)*1000;
+ if(!name||total<=0) return;
+
+ const now=Date.now();
+ timers.push({
+  id:now,name,duration:total,
+  end:now+total,paused:false,
+  remaining:0,pinned:false,
+  done:false,alarmUntil:0
+ });
+ save();
+ nameInput.value=hInput.value=mInput.value=sInput.value="";
+}
+
+function save(){
+ localStorage.setItem("hyperTimers",JSON.stringify(timers));
+ render();
+}
+
+function format(ms,name){
+ if(ms<=0) return `DONE • ${name}`;
+ const t=Math.floor(ms/1000);
+ const h=Math.floor(t/3600);
+ const m=Math.floor((t%3600)/60);
+ const s=t%60;
+ return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
+}
+
+function render(){
+ grid.innerHTML="";
+ timers.sort((a,b)=>b.pinned-a.pinned).forEach(t=>{
+  const d=document.createElement("div");
+  d.className=`timer${t.done?" done":""}${t.pinned?" pinned":""}`;
+  d.innerHTML=`
+   <div class="timer-name">${t.name}</div>
+   <div class="timer-time" id="t-${t.id}"></div>
+   <div class="timer-actions">
+    <button onclick="pause(${t.id})">⏸</button>
+    <button onclick="pin(${t.id})">📌</button>
+    <button onclick="reuse(${t.id})">🔁</button>
+    <button onclick="removeTimer(${t.id})">✕</button>
+   </div>`;
+  grid.appendChild(d);
+ });
+}
+
+function pause(id){
+ const t=timers.find(x=>x.id===id);
+ if(t.paused){t.end=Date.now()+t.remaining;t.paused=false}
+ else{t.remaining=t.end-Date.now();t.paused=true}
+ save();
+}
+function pin(id){timers.find(t=>t.id===id).pinned^=1;save()}
+function reuse(id){
+ stopAlarm();
+ const t=timers.find(t=>t.id===id);
+ t.end=Date.now()+t.duration;t.done=false;save();
+}
+function removeTimer(id){
+ stopAlarm();
+ timers=timers.filter(t=>t.id!==id);save();
+}
+
+function startAlarm(){
+ if(!audioUnlocked) return;
+ alarm.currentTime=0;alarm.play();
+}
+function stopAlarm(){alarm.pause();alarm.currentTime=0}
+
+setInterval(()=>{
+ const now=Date.now();
+ timers.forEach(t=>{
+  const el=$("t-"+t.id);
+  if(!el) return;
+  if(t.paused){
+   el.textContent=format(t.remaining,t.name);
+  }else{
+   const left=t.end-now;
+   el.textContent=format(left,t.name);
+   if(left<=0&&!t.done){
+    t.done=true;
+    t.alarmUntil=now+10*60*1000;
+    startAlarm();save();
+   }
+   if(t.done&&now>t.alarmUntil) stopAlarm();
+  }
+ });
+},1000);
+
+document.addEventListener("keydown",e=>{
+ if(e.key==="Enter"){userInteract();addTimer()}
+ if(e.key==="ArrowUp") sInput.value=(+sInput.value||0)+1;
+ if(e.key==="ArrowDown") sInput.value=Math.max(0,(+sInput.value||1)-1);
+});
+
+render();
+
+/* PWA register */
+if("serviceWorker"in navigator){
+ navigator.serviceWorker.register("service-worker.js");
+}
+</script>
+
+</body>
+</html>
